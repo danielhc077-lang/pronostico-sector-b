@@ -1,0 +1,1897 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pronóstico de Demanda Hídrica — Sector B</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+    body { font-family: 'Inter', system-ui, -apple-system, sans-serif; }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-800 antialiased min-h-screen flex flex-col">
+
+  <!-- Header -->
+  <header class="bg-gradient-to-r from-slate-900 via-blue-950 to-slate-900 text-white shadow-lg border-b border-blue-900/50">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-sky-500/20 border border-sky-400/30 flex items-center justify-center shrink-0">
+          <svg class="w-6 h-6 text-sky-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 3.25C12 3.25 6 10.2 6 14.5a6 6 0 1012 0c0-4.3-6-11.25-6-11.25z" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-lg sm:text-xl font-extrabold tracking-tight">Pronóstico de Demanda Hídrica — Sector B</h1>
+          <p class="text-xs text-sky-200/80">Modelo Neuronal GRU • Histórico 2021–2025 integrado en memoria + Validación CSV</p>
+        </div>
+      </div>
+      <div class="flex flex-wrap items-center gap-2 text-xs">
+        <span class="bg-slate-800/90 border border-slate-700 px-3 py-1.5 rounded-full">
+          Alerta bombeo: <strong class="text-rose-400">&ge; 4,450 m³</strong>
+        </span>
+        <span id="apiStatus" class="bg-slate-700 px-3 py-1.5 rounded-full font-medium flex items-center gap-1.5">
+          <span class="w-2 h-2 rounded-full bg-slate-400 animate-pulse"></span> Verificando API...
+        </span>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6 flex-1">
+
+    <!-- SELECTOR PRINCIPAL DE MODO -->
+    <div class="bg-white rounded-2xl border border-slate-200/90 p-2 shadow-sm flex flex-col sm:flex-row gap-2">
+      <button id="modeDirectBtn" type="button" class="flex-1 py-3 px-4 rounded-xl text-sm font-bold transition bg-blue-600 text-white shadow-sm flex items-center justify-center gap-2">
+        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
+        </svg>
+        Predicción Directa (Sin CSV — Histórico 2021–2025 en Memoria)
+      </button>
+      <button id="modeCsvBtn" type="button" class="flex-1 py-3 px-4 rounded-xl text-sm font-bold transition text-slate-600 hover:bg-slate-100 flex items-center justify-center gap-2">
+        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5-5m0 0l5 5m-5-5v12" />
+        </svg>
+        Validación con Base de Datos (.csv)
+      </button>
+    </div>
+
+    <!-- =================================================================== -->
+    <!-- MODO A: PREDICCIÓN DIRECTA SIN CSV                                  -->
+    <!-- =================================================================== -->
+    <div id="directModeContainer" class="space-y-6">
+
+      <section class="bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-sm">
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-5">
+          <div>
+            <h2 class="text-base font-bold text-slate-900">Predecir demanda sin subir CSV</h2>
+            <p class="text-xs text-slate-500">El sistema tiene en memoria los datos reales 2021–2025: si eliges fechas dentro de 2021–2025 comparará la línea negra (real) vs. verde (GRU); para fechas futuras (2026+) proyectará con el modelo GRU.</p>
+          </div>
+          <div class="inline-flex bg-slate-100 p-1 rounded-xl border border-slate-200 self-start shrink-0">
+            <button id="directTabOne" type="button" class="px-4 py-2 rounded-lg text-xs font-bold transition bg-white text-blue-700 shadow-sm">
+              1 Día Exacto
+            </button>
+            <button id="directTabMulti" type="button" class="px-4 py-2 rounded-lg text-xs font-bold transition text-slate-600 hover:text-slate-900">
+              Varios Días Seguidos
+            </button>
+          </div>
+        </div>
+
+        <div id="directAlertBox" class="mb-4 hidden rounded-xl p-3.5 text-sm bg-rose-50 border border-rose-200 text-rose-800"></div>
+
+        <!-- SUB-PANEL A1: 1 DÍA EXACTO -->
+        <div id="directOnePanel" class="space-y-4">
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 items-end">
+            <div>
+              <label for="directDate" class="block text-xs font-semibold text-slate-700 mb-1.5">Ingrese fecha a predecir</label>
+              <input type="date" id="directDate" class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-medium bg-white focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            </div>
+            <div>
+              <label for="directTemp" class="block text-xs font-semibold text-slate-700 mb-1.5">Temperatura (°C)</label>
+              <input type="number" id="directTemp" step="0.1" min="-15" max="50" value="10.5" class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-medium bg-white focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            </div>
+            <div>
+              <label for="directRain" class="block text-xs font-semibold text-slate-700 mb-1.5">Lluvia (mm)</label>
+              <input type="number" id="directRain" step="0.1" min="0" max="500" value="2.5" class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-medium bg-white focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            </div>
+            <div>
+              <label for="directHoliday" class="block text-xs font-semibold text-slate-700 mb-1.5">¿Es feriado?</label>
+              <select id="directHoliday" class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-medium bg-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+                <option value="0">No (Día regular)</option>
+                <option value="1">Sí (Feriado)</option>
+              </select>
+            </div>
+            <button id="runDirectOneBtn" type="button" class="w-full bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white font-bold py-2.5 px-5 rounded-xl text-sm transition shadow-sm flex items-center justify-center gap-2">
+              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
+              </svg>
+              Predecir Día
+            </button>
+          </div>
+          <p id="directOneHint" class="text-xs text-slate-500">Si la fecha está entre 2021 y 2025 se precargan sus condiciones reales registradas (puedes modificarlas); si es futura, se sugieren valores típicos del mes.</p>
+        </div>
+
+        <!-- SUB-PANEL A2: VARIOS DÍAS SEGUIDOS -->
+        <div id="directMultiPanel" class="space-y-4 hidden">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="text-xs font-semibold text-slate-500 mr-1">Horizonte rápido:</span>
+            <button type="button" data-days="7" class="horizonPresetBtn px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-blue-50 hover:text-blue-700 border border-slate-200 transition">7 días</button>
+            <button type="button" data-days="15" class="horizonPresetBtn px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-blue-50 hover:text-blue-700 border border-slate-200 transition">15 días</button>
+            <button type="button" data-days="30" class="horizonPresetBtn px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 transition">30 días seguidos</button>
+            <button type="button" data-days="60" class="horizonPresetBtn px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-blue-50 hover:text-blue-700 border border-slate-200 transition">60 días</button>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 items-end">
+            <div>
+              <label for="directStartDate" class="block text-xs font-semibold text-slate-700 mb-1.5">Fecha de inicio</label>
+              <input type="date" id="directStartDate" class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-medium bg-white focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            </div>
+            <div>
+              <label for="directDays" class="block text-xs font-semibold text-slate-700 mb-1.5">Días seguidos (1–90)</label>
+              <input type="number" id="directDays" min="1" max="90" value="30" class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-medium bg-white focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            </div>
+            <div>
+              <label for="directMultiTemp" class="block text-xs font-semibold text-slate-700 mb-1.5">Temp. esperada (°C)</label>
+              <input type="number" id="directMultiTemp" step="0.1" min="-15" max="50" value="10.5" class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-medium bg-white focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            </div>
+            <div>
+              <label for="directMultiRain" class="block text-xs font-semibold text-slate-700 mb-1.5">Lluvia esperada (mm)</label>
+              <input type="number" id="directMultiRain" step="0.1" min="0" max="500" value="2.5" class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-medium bg-white focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            </div>
+            <button id="runDirectMultiBtn" type="button" class="w-full bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white font-bold py-2.5 px-5 rounded-xl text-sm transition shadow-sm flex items-center justify-center gap-2">
+              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
+              </svg>
+              Predecir Horizonte
+            </button>
+          </div>
+
+          <label class="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+            <input type="checkbox" id="directUseHolidays" checked class="rounded border-slate-300 text-blue-600 focus:ring-blue-500" />
+            Detectar automáticamente feriados nacionales de Perú en el rango
+          </label>
+        </div>
+      </section>
+
+      <!-- RESULTADO DIRECTO: 1 DÍA EXACTO -->
+      <section id="directOneResults" class="space-y-6 hidden">
+        <div class="bg-gradient-to-br from-emerald-600 via-teal-600 to-sky-700 rounded-2xl p-6 sm:p-8 text-white shadow-lg">
+          <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
+            <div>
+              <div class="flex flex-wrap items-center gap-2 mb-2">
+                <span class="bg-white/20 backdrop-blur px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider">
+                  Pronóstico Directo GRU
+                </span>
+                <span id="d1DateBadge" class="bg-slate-900/35 px-3 py-1 rounded-full text-xs font-mono font-semibold">-</span>
+                <span id="d1AlertBadge" class="px-3 py-1 rounded-full text-xs font-bold">-</span>
+              </div>
+              <p class="text-xs sm:text-sm text-emerald-100 mt-3 font-medium">DEMANDA PREDICHA PARA ESTA FECHA</p>
+              <div class="flex items-baseline gap-2 mt-1">
+                <span id="d1PredValue" class="text-5xl sm:text-6xl font-extrabold tracking-tight">-</span>
+                <span class="text-xl sm:text-2xl font-semibold text-emerald-100">m³</span>
+              </div>
+              <p id="d1Condiciones" class="text-xs text-emerald-100/90 mt-3">-</p>
+            </div>
+            <div class="grid grid-cols-2 sm:grid-cols-3 gap-3 lg:w-auto">
+              <div class="bg-slate-950/30 backdrop-blur border border-white/15 rounded-xl p-4">
+                <p class="text-[11px] uppercase tracking-wide text-sky-200 font-semibold">Dato Real (Memoria)</p>
+                <p id="d1RealValue" class="text-2xl font-bold mt-1">-</p>
+                <p id="d1RealSub" class="text-[11px] text-white/70">registro 2021–2025</p>
+              </div>
+              <div class="bg-slate-950/30 backdrop-blur border border-white/15 rounded-xl p-4">
+                <p class="text-[11px] uppercase tracking-wide text-sky-200 font-semibold">Diferencia / Error</p>
+                <p id="d1ErrValue" class="text-2xl font-bold mt-1">-</p>
+                <p id="d1ErrPct" class="text-[11px] text-emerald-200 font-semibold">-</p>
+              </div>
+              <div class="bg-slate-950/30 backdrop-blur border border-white/15 rounded-xl p-4 col-span-2 sm:col-span-1">
+                <p class="text-[11px] uppercase tracking-wide text-sky-200 font-semibold">Tiempo API</p>
+                <p id="d1TimeValue" class="text-2xl font-bold mt-1">-</p>
+                <p id="d1DayName" class="text-[11px] text-white/70">-</p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-sm">
+          <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-4">
+            <div>
+              <h3 class="text-sm font-bold text-slate-900">Contexto de la Predicción: 28 días previos vs. Día Evaluado</h3>
+              <p id="d1ChartSubtitle" class="text-xs text-slate-500">Contraste entre el historial real en memoria (2021–2025) y la predicción del modelo GRU</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-3 text-xs font-semibold">
+              <span class="flex items-center gap-1.5"><span class="w-3.5 h-1 bg-slate-900 rounded-full inline-block"></span> Dato Real (2021–2025)</span>
+              <span class="flex items-center gap-1.5"><span class="w-3 h-3 bg-emerald-500 border-2 border-emerald-900 rotate-45 inline-block"></span> Dato Predicho (GRU)</span>
+              <span class="flex items-center gap-1.5"><span class="w-3.5 h-0.5 border-t-2 border-dashed border-rose-500 inline-block"></span> Alerta (4,450 m³)</span>
+            </div>
+          </div>
+          <div class="h-80"><canvas id="directOneChart"></canvas></div>
+        </div>
+      </section>
+
+      <!-- RESULTADO DIRECTO: VARIOS DÍAS SEGUIDOS -->
+      <section id="directMultiResults" class="space-y-6 hidden">
+        <div class="bg-gradient-to-r from-slate-900 via-blue-950 to-teal-950 rounded-2xl p-6 text-white shadow-lg">
+          <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 items-center">
+            <div class="lg:col-span-2">
+              <span class="bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider">
+                Pronóstico Directo por Horizonte (Sin CSV)
+              </span>
+              <h2 id="dmTitle" class="text-lg sm:text-xl font-extrabold mt-2.5">-</h2>
+              <p id="dmSummary" class="text-xs sm:text-sm text-slate-200/90 leading-relaxed mt-1.5"></p>
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+              <div class="bg-emerald-500/15 border border-emerald-400/35 rounded-xl p-3.5">
+                <p class="text-[11px] text-emerald-200 font-semibold uppercase">Promedio Predicho</p>
+                <p id="dmAvgPred" class="text-2xl font-extrabold text-emerald-300 mt-1">-</p>
+                <p class="text-[11px] text-emerald-100/80">m³ / día (GRU)</p>
+              </div>
+              <div class="bg-white/10 border border-white/15 rounded-xl p-3.5">
+                <p class="text-[11px] text-sky-200 font-semibold uppercase">Pico Predicho</p>
+                <p id="dmMaxPred" class="text-2xl font-extrabold text-white mt-1">-</p>
+                <p id="dmMaxDate" class="text-[11px] text-sky-200/80">-</p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3.5">
+          <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+            <p class="text-xs text-slate-500 font-medium">Error promedio (MAE)</p>
+            <p id="dmKpiMae" class="text-2xl font-extrabold text-slate-900 mt-1">-</p>
+            <p class="text-[11px] text-slate-400">m³ / día vs real</p>
+          </div>
+          <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+            <p class="text-xs text-slate-500 font-medium">Error porcentual (MAPE)</p>
+            <p id="dmKpiMape" class="text-2xl font-extrabold text-emerald-600 mt-1">-</p>
+            <p class="text-[11px] text-slate-400">desviación media</p>
+          </div>
+          <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+            <p class="text-xs text-slate-500 font-medium">Demanda mínima</p>
+            <p id="dmKpiMin" class="text-2xl font-extrabold text-slate-900 mt-1">-</p>
+            <p class="text-[11px] text-slate-400">m³ / día predicha</p>
+          </div>
+          <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+            <p class="text-xs text-slate-500 font-medium">Total acumulado</p>
+            <p id="dmKpiTotal" class="text-2xl font-extrabold text-indigo-600 mt-1">-</p>
+            <p class="text-[11px] text-slate-400">m³ en el periodo</p>
+          </div>
+          <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+            <p class="text-xs text-slate-500 font-medium">Alertas bombeo alto</p>
+            <p id="dmKpiAlerts" class="text-2xl font-extrabold text-rose-600 mt-1">-</p>
+            <p class="text-[11px] text-slate-400">días &ge; 4,450 m³</p>
+          </div>
+          <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+            <p class="text-xs text-slate-500 font-medium">Tiempo respuesta</p>
+            <p id="dmKpiTime" class="text-2xl font-extrabold text-blue-600 mt-1">-</p>
+            <p class="text-[11px] text-slate-400">procesamiento total</p>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+          <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-4">
+            <div>
+              <h3 class="text-sm font-bold text-slate-900">Seguimiento Diario: Dato Real (2021–2025) vs. Dato Predicho (GRU)</h3>
+              <p id="dmChartNote" class="text-xs text-slate-500 mt-0.5">La línea negra muestra los registros reales del histórico en memoria; para fechas futuras posteriores al 2025-12-31 solo se proyecta la línea verde GRU.</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-3 text-xs font-semibold shrink-0">
+              <span class="px-2.5 py-1 rounded-full bg-slate-100 text-slate-900 flex items-center gap-1.5">
+                <span class="w-4 h-1 bg-slate-900 rounded-full inline-block"></span> Dato Real (2021–2025)
+              </span>
+              <span class="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 flex items-center gap-1.5">
+                <span class="w-4 h-0.5 border-t-2 border-dashed border-emerald-500 inline-block"></span> Dato Predicho (GRU)
+              </span>
+              <span class="px-2.5 py-1 rounded-full bg-rose-50 text-rose-700 border border-rose-200 flex items-center gap-1.5">
+                <span class="w-4 h-0.5 border-t-2 border-dotted border-rose-500 inline-block"></span> Alerta (4,450 m³)
+              </span>
+            </div>
+          </div>
+          <div class="h-80"><canvas id="directMultiChart"></canvas></div>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+          <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-4">
+            <div>
+              <h3 class="text-sm font-bold text-slate-900">Detalle diario del pronóstico</h3>
+              <p class="text-xs text-slate-500">Comparativa directa contra el histórico real 2021–2025 en memoria cuando la fecha existe</p>
+            </div>
+            <button id="exportDirectMultiBtn" class="text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-white px-4 py-2 rounded-xl transition self-start sm:self-auto">
+              Descargar pronóstico (.csv)
+            </button>
+          </div>
+          <div class="overflow-x-auto max-h-96 overflow-y-auto border border-slate-200 rounded-xl">
+            <table class="w-full text-xs text-left">
+              <thead class="bg-slate-100 text-slate-700 sticky top-0 z-10">
+                <tr>
+                  <th class="px-3.5 py-2.5 font-bold">Fecha</th>
+                  <th class="px-3.5 py-2.5 font-bold">Día</th>
+                  <th class="px-3.5 py-2.5 text-right font-bold">Dato Real (m³)</th>
+                  <th class="px-3.5 py-2.5 text-right font-bold bg-emerald-100/80 text-emerald-900">Dato Predicho GRU (m³)</th>
+                  <th class="px-3.5 py-2.5 text-right font-bold">Error abs. (m³)</th>
+                  <th class="px-3.5 py-2.5 text-right font-bold">Error (%)</th>
+                  <th class="px-3.5 py-2.5 text-center font-bold">Estado / Alerta</th>
+                </tr>
+              </thead>
+              <tbody id="directMultiTable" class="divide-y divide-slate-100"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+    </div>
+
+    <!-- =================================================================== -->
+    <!-- MODO B: VALIDACIÓN CON CSV (ORIGINAL INTACTO)                       -->
+    <!-- =================================================================== -->
+    <div id="csvModeContainer" class="space-y-6 hidden">
+
+      <!-- PASO 1: SUBIR CSV -->
+      <section class="bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-sm">
+        <div class="flex items-center gap-2.5 mb-4">
+          <span class="w-7 h-7 rounded-lg bg-blue-600 text-white text-xs font-bold flex items-center justify-center">1</span>
+          <div>
+            <h2 class="text-sm font-bold text-slate-900">Carga tu archivo histórico (.csv)</h2>
+            <p class="text-xs text-slate-500">Columnas requeridas: <code class="bg-slate-100 px-1.5 py-0.5 rounded text-slate-700">fecha, demanda_m3, temp_c, lluvia_mm, feriado</code> (mínimo 29 días)</p>
+          </div>
+        </div>
+
+        <div id="dropzone" class="border-2 border-dashed border-slate-300 rounded-xl p-6 text-center hover:border-blue-500 hover:bg-blue-50/40 transition cursor-pointer group">
+          <input type="file" id="csvInput" accept=".csv" class="hidden" />
+          <div class="w-11 h-11 mx-auto mb-2.5 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center group-hover:scale-105 transition">
+            <svg class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5-5m0 0l5 5m-5-5v12" />
+            </svg>
+          </div>
+          <p class="text-sm font-semibold text-slate-700">Haz clic aquí o arrastra tu archivo <span class="text-blue-600">.csv</span></p>
+          <p id="fileName" class="text-xs font-semibold text-emerald-700 mt-2 hidden"></p>
+        </div>
+
+        <div id="alertBox" class="mt-4 hidden rounded-xl p-3.5 text-sm"></div>
+
+        <div id="windowSummary" class="mt-4 hidden grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+          <div class="bg-slate-50 border border-slate-200 rounded-xl p-3">
+            <p class="text-slate-500">Total cargado en CSV</p>
+            <p id="sumTotal" class="font-bold text-slate-800 text-sm mt-0.5">-</p>
+          </div>
+          <div class="bg-amber-50/70 border border-amber-200/80 rounded-xl p-3">
+            <p class="text-amber-800">Bloqueados (base mínima 28 días)</p>
+            <p id="sumBlocked" class="font-bold text-amber-900 text-sm mt-0.5">-</p>
+          </div>
+          <div class="bg-emerald-50/80 border border-emerald-200 rounded-xl p-3">
+            <p class="text-emerald-800">Fechas habilitadas para predecir</p>
+            <p id="sumValid" class="font-bold text-emerald-900 text-sm mt-0.5">-</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- PASO 2: ELEGIR MODO (FECHA EXACTA O POR LOTE) -->
+      <section id="configSection" class="bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-sm hidden">
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-5">
+          <div class="flex items-center gap-2.5">
+            <span class="w-7 h-7 rounded-lg bg-blue-600 text-white text-xs font-bold flex items-center justify-center">2</span>
+            <div>
+              <h2 class="text-sm font-bold text-slate-900">Elige cómo deseas predecir</h2>
+              <p class="text-xs text-slate-500">Solo se habilitan fechas que cuenten con 28 días previos reales en tu CSV</p>
+            </div>
+          </div>
+
+          <div class="inline-flex bg-slate-100 p-1 rounded-xl border border-slate-200 self-start">
+            <button id="tabExact" type="button" class="px-4 py-2 rounded-lg text-xs font-bold transition bg-white text-blue-700 shadow-sm">
+              Fecha Exacta (1 día)
+            </button>
+            <button id="tabBatch" type="button" class="px-4 py-2 rounded-lg text-xs font-bold transition text-slate-600 hover:text-slate-900">
+              Por Lote (Rango)
+            </button>
+          </div>
+        </div>
+
+        <!-- PANEL A: FECHA EXACTA -->
+        <div id="exactPanel" class="space-y-4">
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
+            <div>
+              <label for="exactDate" class="block text-xs font-semibold text-slate-700 mb-1.5">Selecciona la fecha exacta a predecir</label>
+              <input type="date" id="exactDate" class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-medium bg-white focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            </div>
+            <div class="bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-xs">
+              <span class="text-slate-500 block">Ventana histórica que usará el modelo (28 días):</span>
+              <strong id="exactHistoryInfo" class="text-slate-800">-</strong>
+            </div>
+            <button id="runExactBtn" type="button" class="w-full bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-bold py-2.5 px-5 rounded-xl text-sm transition shadow-sm flex items-center justify-center gap-2">
+              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
+              </svg>
+              Predecir Fecha Exacta
+            </button>
+          </div>
+          <p id="exactError" class="text-xs text-rose-600 font-medium hidden"></p>
+        </div>
+
+        <!-- PANEL B: POR LOTE (RANGO DE FECHAS) -->
+        <div id="batchPanel" class="space-y-4 hidden">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="text-xs font-semibold text-slate-500 mr-1">Selección rápida:</span>
+            <button type="button" data-preset="7" class="presetBtn px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-blue-50 hover:text-blue-700 border border-slate-200 transition">Últimos 7 días</button>
+            <button type="button" data-preset="30" class="presetBtn px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-blue-50 hover:text-blue-700 border border-slate-200 transition">Últimos 30 días</button>
+            <button type="button" data-preset="90" class="presetBtn px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-blue-50 hover:text-blue-700 border border-slate-200 transition">Últimos 90 días</button>
+            <button type="button" data-preset="all" class="presetBtn px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 transition">Todo lo disponible</button>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
+            <div>
+              <label for="batchStart" class="block text-xs font-semibold text-slate-700 mb-1.5">Desde</label>
+              <input type="date" id="batchStart" class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-medium bg-white focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            </div>
+            <div>
+              <label for="batchEnd" class="block text-xs font-semibold text-slate-700 mb-1.5">Hasta</label>
+              <input type="date" id="batchEnd" class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-medium bg-white focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            </div>
+            <div class="bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-xs">
+              <span class="text-slate-500 block">Días seleccionados:</span>
+              <strong id="batchCountInfo" class="text-blue-700 text-sm">-</strong>
+            </div>
+            <button id="runBatchBtn" type="button" class="w-full bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-bold py-2.5 px-5 rounded-xl text-sm transition shadow-sm flex items-center justify-center gap-2">
+              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
+              </svg>
+              Ejecutar Lote
+            </button>
+          </div>
+          <p id="batchError" class="text-xs text-rose-600 font-medium hidden"></p>
+        </div>
+
+        <!-- Barra de progreso -->
+        <div id="progressBox" class="mt-4 hidden">
+          <div class="flex justify-between text-xs text-slate-600 mb-1.5 font-medium">
+            <span id="progressText">Consultando modelo GRU...</span>
+            <span id="progressPct">0%</span>
+          </div>
+          <div class="w-full bg-slate-200 rounded-full h-2.5 overflow-hidden">
+            <div id="progressBar" class="bg-blue-600 h-2.5 rounded-full transition-all duration-300" style="width: 0%"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- RESULTADOS MODO 1 CSV: FECHA EXACTA -->
+      <section id="exactResultsSection" class="space-y-6 hidden">
+        <div class="bg-gradient-to-br from-emerald-600 via-teal-600 to-sky-700 rounded-2xl p-6 sm:p-8 text-white shadow-lg">
+          <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
+            <div>
+              <div class="flex flex-wrap items-center gap-2 mb-2">
+                <span class="bg-white/20 backdrop-blur px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider">
+                  Resultado del Pronóstico GRU
+                </span>
+                <span id="exDateBadge" class="bg-slate-900/35 px-3 py-1 rounded-full text-xs font-mono font-semibold">-</span>
+                <span id="exAlertBadge" class="px-3 py-1 rounded-full text-xs font-bold">-</span>
+              </div>
+              <p class="text-xs sm:text-sm text-emerald-100 mt-3 font-medium">DEMANDA PREDICHA PARA ESTA FECHA</p>
+              <div class="flex items-baseline gap-2 mt-1">
+                <span id="exPredValue" class="text-5xl sm:text-6xl font-extrabold tracking-tight">-</span>
+                <span class="text-xl sm:text-2xl font-semibold text-emerald-100">m³</span>
+              </div>
+              <p id="exCondiciones" class="text-xs text-emerald-100/90 mt-3">-</p>
+            </div>
+
+            <div class="grid grid-cols-2 sm:grid-cols-3 gap-3 lg:w-auto">
+              <div class="bg-slate-950/30 backdrop-blur border border-white/15 rounded-xl p-4">
+                <p class="text-[11px] uppercase tracking-wide text-sky-200 font-semibold">Dato Real (CSV)</p>
+                <p id="exRealValue" class="text-2xl font-bold mt-1">-</p>
+                <p class="text-[11px] text-white/70">m³ registrados</p>
+              </div>
+              <div class="bg-slate-950/30 backdrop-blur border border-white/15 rounded-xl p-4">
+                <p class="text-[11px] uppercase tracking-wide text-sky-200 font-semibold">Diferencia / Error</p>
+                <p id="exErrValue" class="text-2xl font-bold mt-1">-</p>
+                <p id="exErrPct" class="text-[11px] text-emerald-200 font-semibold">-</p>
+              </div>
+              <div class="bg-slate-950/30 backdrop-blur border border-white/15 rounded-xl p-4 col-span-2 sm:col-span-1">
+                <p class="text-[11px] uppercase tracking-wide text-sky-200 font-semibold">Tiempo API</p>
+                <p id="exTimeValue" class="text-2xl font-bold mt-1">-</p>
+                <p class="text-[11px] text-white/70">inferencia GRU</p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-sm">
+          <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-4">
+            <div>
+              <h3 class="text-sm font-bold text-slate-900">Contexto de la Predicción: 28 días previos vs. Día Evaluado</h3>
+              <p class="text-xs text-slate-500">Se muestra el historial de 28 días usado por el modelo y el contraste directo entre el dato real y el predicho</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-3 text-xs font-semibold">
+              <span class="flex items-center gap-1.5"><span class="w-3.5 h-1 bg-slate-900 rounded-full inline-block"></span> Dato Real (CSV)</span>
+              <span class="flex items-center gap-1.5"><span class="w-3 h-3 bg-emerald-500 border-2 border-emerald-900 rotate-45 inline-block"></span> Dato Predicho (GRU)</span>
+              <span class="flex items-center gap-1.5"><span class="w-3.5 h-0.5 border-t-2 border-dashed border-rose-500 inline-block"></span> Alerta (4,450 m³)</span>
+            </div>
+          </div>
+          <div class="h-80"><canvas id="exactChart"></canvas></div>
+        </div>
+      </section>
+
+      <!-- RESULTADOS MODO 2 CSV: POR LOTE -->
+      <section id="batchResultsSection" class="space-y-6 hidden">
+        <div class="bg-gradient-to-r from-slate-900 via-blue-950 to-teal-950 rounded-2xl p-6 text-white shadow-lg">
+          <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 items-center">
+            <div class="lg:col-span-2">
+              <span class="bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider">
+                Resumen de Predicción por Lote
+              </span>
+              <h2 id="batchHeroTitle" class="text-lg sm:text-xl font-extrabold mt-2.5">-</h2>
+              <p id="interpretationText" class="text-xs sm:text-sm text-slate-200/90 leading-relaxed mt-1.5"></p>
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+              <div class="bg-emerald-500/15 border border-emerald-400/35 rounded-xl p-3.5">
+                <p class="text-[11px] text-emerald-200 font-semibold uppercase">Promedio Predicho</p>
+                <p id="heroAvgPred" class="text-2xl font-extrabold text-emerald-300 mt-1">-</p>
+                <p class="text-[11px] text-emerald-100/80">m³ / día (GRU)</p>
+              </div>
+              <div class="bg-white/10 border border-white/15 rounded-xl p-3.5">
+                <p class="text-[11px] text-sky-200 font-semibold uppercase">Pico Predicho</p>
+                <p id="heroMaxPred" class="text-2xl font-extrabold text-white mt-1">-</p>
+                <p id="heroMaxDate" class="text-[11px] text-sky-200/80">-</p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3.5">
+          <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+            <p class="text-xs text-slate-500 font-medium">Error promedio (MAE)</p>
+            <p id="kpiMae" class="text-2xl font-extrabold text-slate-900 mt-1">-</p>
+            <p class="text-[11px] text-slate-400">m³ / día</p>
+          </div>
+          <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+            <p class="text-xs text-slate-500 font-medium">Error porcentual (MAPE)</p>
+            <p id="kpiMape" class="text-2xl font-extrabold text-emerald-600 mt-1">-</p>
+            <p class="text-[11px] text-slate-400">desviación media</p>
+          </div>
+          <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+            <p class="text-xs text-slate-500 font-medium">RMSE</p>
+            <p id="kpiRmse" class="text-2xl font-extrabold text-slate-900 mt-1">-</p>
+            <p class="text-[11px] text-slate-400">penaliza picos</p>
+          </div>
+          <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+            <p class="text-xs text-slate-500 font-medium">Ajuste (R²)</p>
+            <p id="kpiR2" class="text-2xl font-extrabold text-indigo-600 mt-1">-</p>
+            <p class="text-[11px] text-slate-400">cercano a 1 = mejor</p>
+          </div>
+          <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+            <p class="text-xs text-slate-500 font-medium">Alertas bombeo alto</p>
+            <p id="kpiAlerts" class="text-2xl font-extrabold text-rose-600 mt-1">-</p>
+            <p class="text-[11px] text-slate-400">días &ge; 4,450 m³</p>
+          </div>
+          <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+            <p class="text-xs text-slate-500 font-medium">Tiempo respuesta</p>
+            <p id="kpiTime" class="text-2xl font-extrabold text-blue-600 mt-1">-</p>
+            <p class="text-[11px] text-slate-400">procesamiento total</p>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm lg:col-span-2">
+            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-4">
+              <h3 class="text-sm font-bold text-slate-900">1. Seguimiento Temporal: Dato Real vs. Dato Predicho (GRU)</h3>
+              <div class="flex flex-wrap items-center gap-3 text-xs font-semibold">
+                <span class="px-2.5 py-1 rounded-full bg-slate-100 text-slate-900 flex items-center gap-1.5">
+                  <span class="w-4 h-1 bg-slate-900 rounded-full inline-block"></span> Dato Real (CSV)
+                </span>
+                <span class="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 flex items-center gap-1.5">
+                  <span class="w-4 h-0.5 border-t-2 border-dashed border-emerald-500 inline-block"></span> Dato Predicho (GRU)
+                </span>
+                <span class="px-2.5 py-1 rounded-full bg-rose-50 text-rose-700 border border-rose-200 flex items-center gap-1.5">
+                  <span class="w-4 h-0.5 border-t-2 border-dotted border-rose-500 inline-block"></span> Alerta (4,450 m³)
+                </span>
+              </div>
+            </div>
+            <div class="h-80"><canvas id="timeSeriesChart"></canvas></div>
+          </div>
+
+          <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+            <h3 class="text-sm font-bold text-slate-900 mb-1">2. Dispersión: Dato Real vs. Dato Predicho</h3>
+            <p class="text-xs text-slate-500 mb-3">Mientras más cerca estén los puntos verdes de la línea punteada negra, más exacta es la predicción</p>
+            <div class="h-72"><canvas id="scatterChart"></canvas></div>
+          </div>
+
+          <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+            <h3 class="text-sm font-bold text-slate-900 mb-1">3. Distribución de Errores (Real &minus; Predicho)</h3>
+            <p class="text-xs text-slate-500 mb-3">Valores centrados cerca de 0 m³ indican ausencia de sesgo</p>
+            <div class="h-72"><canvas id="histChart"></canvas></div>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+          <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-4">
+            <div>
+              <h3 class="text-sm font-bold text-slate-900">Detalle diario de validación</h3>
+              <p class="text-xs text-slate-500">La columna resaltada en verde muestra el valor predicho por el modelo GRU</p>
+            </div>
+            <button id="exportBtn" class="text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-white px-4 py-2 rounded-xl transition self-start sm:self-auto">
+              Descargar resultados (.csv)
+            </button>
+          </div>
+          <div class="overflow-x-auto max-h-96 overflow-y-auto border border-slate-200 rounded-xl">
+            <table class="w-full text-xs text-left">
+              <thead class="bg-slate-100 text-slate-700 sticky top-0 z-10">
+                <tr>
+                  <th class="px-3.5 py-2.5 font-bold">Fecha</th>
+                  <th class="px-3.5 py-2.5 text-right font-bold">Dato Real (m³)</th>
+                  <th class="px-3.5 py-2.5 text-right font-bold bg-emerald-100/80 text-emerald-900">Dato Predicho GRU (m³)</th>
+                  <th class="px-3.5 py-2.5 text-right font-bold">Error abs. (m³)</th>
+                  <th class="px-3.5 py-2.5 text-right font-bold">Error (%)</th>
+                  <th class="px-3.5 py-2.5 text-center font-bold">Estado / Alerta</th>
+                </tr>
+              </thead>
+              <tbody id="resultsTable" class="divide-y divide-slate-100"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+    </div>
+
+  </main>
+
+  <footer class="text-center text-xs text-slate-400 py-4">
+    Sistema de Pronóstico de Demanda de Agua — Sector B (Chilca, Huancayo) • FastAPI + GRU
+  </footer>
+
+  <script>
+    const UMBRAL_ALERTA = 4450.0;
+    const MAX_LOTE = 256;
+    const API_BASE = window.location.origin.startsWith('http') ? window.location.origin : 'http://127.0.0.1:8000';
+
+    const CLIMA_MES = {
+      1:  { temp: 10.4, rain: 1.6 },
+      2:  { temp: 10.7, rain: 1.5 },
+      3:  { temp: 11.7, rain: 1.2 },
+      4:  { temp: 12.8, rain: 0.0 },
+      5:  { temp: 13.1, rain: 0.0 },
+      6:  { temp: 13.9, rain: 0.0 },
+      7:  { temp: 13.4, rain: 0.0 },
+      8:  { temp: 13.0, rain: 0.0 },
+      9:  { temp: 12.3, rain: 0.0 },
+      10: { temp: 11.4, rain: 0.0 },
+      11: { temp: 10.8, rain: 1.8 },
+      12: { temp: 10.5, rain: 2.5 }
+    };
+
+    const FERIADOS_PE = new Set([
+      '01-01', '05-01', '06-07', '06-29', '07-23', '07-28', '07-29',
+      '08-06', '08-30', '10-08', '11-01', '12-08', '12-09', '12-25'
+    ]);
+
+    const DIAS_SEMANA = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+
+    function getDayName(isoStr) {
+      const [y, m, d] = isoStr.split('-').map(Number);
+      return DIAS_SEMANA[new Date(y, m - 1, d).getDay()];
+    }
+
+    function todayISO() {
+      const now = new Date();
+      const y = now.getFullYear();
+      const m = String(now.getMonth() + 1).padStart(2, '0');
+      const d = String(now.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+
+    let parsedRows = [];
+    let dateToIndex = new Map();
+    let minValidDate = '';
+    let maxValidDate = '';
+    let lastBatchResults = [];
+    let lastDirectMultiResults = [];
+    let charts = {};
+
+    const apiStatus = document.getElementById('apiStatus');
+
+    async function checkHealth() {
+      try {
+        const res = await fetch(`${API_BASE}/salud`);
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const data = await res.json();
+        apiStatus.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-300"></span> API conectada (${data.modelo_version || data.modelo || 'ok'})`;
+        apiStatus.className = 'bg-emerald-600/90 px-3 py-1.5 rounded-full font-semibold flex items-center gap-1.5';
+      } catch {
+        apiStatus.innerHTML = `<span class="w-2 h-2 rounded-full bg-rose-300"></span> API desconectada`;
+        apiStatus.className = 'bg-rose-600 px-3 py-1.5 rounded-full font-semibold flex items-center gap-1.5';
+      }
+    }
+    checkHealth();
+
+    // ===================================================================
+    // CAMBIO DE MODO PRINCIPAL (DIRECTO vs CSV)
+    // ===================================================================
+    const modeDirectBtn = document.getElementById('modeDirectBtn');
+    const modeCsvBtn = document.getElementById('modeCsvBtn');
+    const directModeContainer = document.getElementById('directModeContainer');
+    const csvModeContainer = document.getElementById('csvModeContainer');
+
+    function setAppMode(mode) {
+      if (mode === 'direct') {
+        modeDirectBtn.className = 'flex-1 py-3 px-4 rounded-xl text-sm font-bold transition bg-blue-600 text-white shadow-sm flex items-center justify-center gap-2';
+        modeCsvBtn.className = 'flex-1 py-3 px-4 rounded-xl text-sm font-bold transition text-slate-600 hover:bg-slate-100 flex items-center justify-center gap-2';
+        directModeContainer.classList.remove('hidden');
+        csvModeContainer.classList.add('hidden');
+      } else {
+        modeCsvBtn.className = 'flex-1 py-3 px-4 rounded-xl text-sm font-bold transition bg-blue-600 text-white shadow-sm flex items-center justify-center gap-2';
+        modeDirectBtn.className = 'flex-1 py-3 px-4 rounded-xl text-sm font-bold transition text-slate-600 hover:bg-slate-100 flex items-center justify-center gap-2';
+        csvModeContainer.classList.remove('hidden');
+        directModeContainer.classList.add('hidden');
+      }
+    }
+    modeDirectBtn.addEventListener('click', () => setAppMode('direct'));
+    modeCsvBtn.addEventListener('click', () => setAppMode('csv'));
+
+    // ===================================================================
+    // MODO A: PREDICCIÓN DIRECTA SIN CSV
+    // ===================================================================
+    const directTabOne = document.getElementById('directTabOne');
+    const directTabMulti = document.getElementById('directTabMulti');
+    const directOnePanel = document.getElementById('directOnePanel');
+    const directMultiPanel = document.getElementById('directMultiPanel');
+    const directAlertBox = document.getElementById('directAlertBox');
+    const directOneResults = document.getElementById('directOneResults');
+    const directMultiResults = document.getElementById('directMultiResults');
+
+    const directDate = document.getElementById('directDate');
+    const directTemp = document.getElementById('directTemp');
+    const directRain = document.getElementById('directRain');
+    const directHoliday = document.getElementById('directHoliday');
+    const runDirectOneBtn = document.getElementById('runDirectOneBtn');
+
+    const directStartDate = document.getElementById('directStartDate');
+    const directDays = document.getElementById('directDays');
+    const directMultiTemp = document.getElementById('directMultiTemp');
+    const directMultiRain = document.getElementById('directMultiRain');
+    const directUseHolidays = document.getElementById('directUseHolidays');
+    const runDirectMultiBtn = document.getElementById('runDirectMultiBtn');
+
+    async function suggestClimateForDate(isoStr, tempEl, rainEl, holidayEl) {
+      if (!isoStr || !/^\d{4}-\d{2}-\d{2}$/.test(isoStr)) return;
+      try {
+        const res = await fetch(`${API_BASE}/info_fecha/${isoStr}`);
+        if (res.ok) {
+          const info = await res.json();
+          if (info.existe) {
+            tempEl.value = info.temp_c;
+            rainEl.value = info.lluvia_mm;
+            if (holidayEl) holidayEl.value = String(info.feriado);
+            return;
+          }
+        }
+      } catch {
+        // Fallback a mediana mensual
+      }
+      const month = Number(isoStr.slice(5, 7));
+      const md = isoStr.slice(5, 10);
+      const c = CLIMA_MES[month] || { temp: 12.0, rain: 0.0 };
+      tempEl.value = c.temp;
+      rainEl.value = c.rain;
+      if (holidayEl) {
+        holidayEl.value = FERIADOS_PE.has(md) ? '1' : '0';
+      }
+    }
+
+    const hoy = todayISO();
+    directDate.value = hoy;
+    directStartDate.value = hoy;
+    suggestClimateForDate(hoy, directTemp, directRain, directHoliday);
+    suggestClimateForDate(hoy, directMultiTemp, directMultiRain, null);
+
+    directDate.addEventListener('change', () => suggestClimateForDate(directDate.value, directTemp, directRain, directHoliday));
+    directStartDate.addEventListener('change', () => suggestClimateForDate(directStartDate.value, directMultiTemp, directMultiRain, null));
+
+    directTabOne.addEventListener('click', () => {
+      directTabOne.className = 'px-4 py-2 rounded-lg text-xs font-bold transition bg-white text-blue-700 shadow-sm';
+      directTabMulti.className = 'px-4 py-2 rounded-lg text-xs font-bold transition text-slate-600 hover:text-slate-900';
+      directOnePanel.classList.remove('hidden');
+      directMultiPanel.classList.add('hidden');
+      directAlertBox.classList.add('hidden');
+    });
+
+    directTabMulti.addEventListener('click', () => {
+      directTabMulti.className = 'px-4 py-2 rounded-lg text-xs font-bold transition bg-white text-blue-700 shadow-sm';
+      directTabOne.className = 'px-4 py-2 rounded-lg text-xs font-bold transition text-slate-600 hover:text-slate-900';
+      directMultiPanel.classList.remove('hidden');
+      directOnePanel.classList.add('hidden');
+      directAlertBox.classList.add('hidden');
+    });
+
+    document.querySelectorAll('.horizonPresetBtn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        directDays.value = btn.dataset.days;
+      });
+    });
+
+    function showDirectError(msg) {
+      directAlertBox.innerHTML = msg;
+      directAlertBox.classList.remove('hidden');
+    }
+
+    // Ejecutar 1 día directo
+    runDirectOneBtn.addEventListener('click', async () => {
+      directAlertBox.classList.add('hidden');
+      const fecha = directDate.value;
+      const temp_c = parseFloat(directTemp.value);
+      const lluvia_mm = parseFloat(directRain.value);
+      const feriado = parseInt(directHoliday.value, 10);
+
+      if (!fecha) return showDirectError('Selecciona una fecha válida.');
+      if (isNaN(temp_c) || isNaN(lluvia_mm)) return showDirectError('Ingresa valores numéricos válidos de temperatura y lluvia.');
+
+      runDirectOneBtn.disabled = true;
+      const t0 = performance.now();
+      try {
+        const res = await fetch(`${API_BASE}/predecir_futuro`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ fecha, temp_c, lluvia_mm, feriado })
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+        const data = await res.json();
+        const elapsed = ((performance.now() - t0) / 1000).toFixed(2);
+        renderDirectOne(data, { temp_c, lluvia_mm, feriado }, elapsed);
+      } catch (err) {
+        showDirectError(`Error al predecir: <strong>${err.message}</strong>`);
+      } finally {
+        runDirectOneBtn.disabled = false;
+      }
+    });
+
+    function renderDirectOne(data, inputs, elapsedSec) {
+      directMultiResults.classList.add('hidden');
+      directOneResults.classList.remove('hidden');
+
+      const pred = Number(data.demanda_predicha_m3);
+      const hasReal = data.demanda_real_m3 !== null && data.demanda_real_m3 !== undefined;
+      const real = hasReal ? Number(data.demanda_real_m3) : null;
+      const alerta = Boolean(data.alerta_bombeo_alto);
+      const hist = data.historial_base || [];
+
+      document.getElementById('d1DateBadge').textContent = data.fecha_objetivo;
+      const alertEl = document.getElementById('d1AlertBadge');
+      if (alerta) {
+        alertEl.textContent = 'ALERTA: BOMBEO ALTO';
+        alertEl.className = 'bg-rose-500 text-white px-3 py-1 rounded-full text-xs font-extrabold shadow';
+      } else {
+        alertEl.textContent = 'OPERACIÓN NORMAL';
+        alertEl.className = 'bg-emerald-950/50 text-emerald-200 border border-emerald-300/40 px-3 py-1 rounded-full text-xs font-bold';
+      }
+
+      document.getElementById('d1PredValue').textContent = pred.toLocaleString('es-PE', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+      document.getElementById('d1DayName').textContent = `${getDayName(data.fecha_objetivo)} • inferencia GRU`;
+      document.getElementById('d1TimeValue').textContent = `${elapsedSec} s`;
+      document.getElementById('d1Condiciones').textContent =
+        `Condiciones ingresadas: Temperatura ${inputs.temp_c}°C • Lluvia ${inputs.lluvia_mm} mm • ${inputs.feriado === 1 ? 'Día feriado' : 'Día regular'}`;
+
+      if (hasReal) {
+        const errAbs = Math.abs(real - pred);
+        const errPct = (errAbs / real) * 100;
+        document.getElementById('d1RealValue').textContent = `${real.toLocaleString('es-PE', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} m³`;
+        document.getElementById('d1RealSub').textContent = 'm³ registrados (2021–2025)';
+        document.getElementById('d1ErrValue').textContent = `${errAbs.toFixed(1)} m³`;
+        document.getElementById('d1ErrPct').textContent = `Desviación: ${errPct.toFixed(2)}%`;
+        document.getElementById('d1ChartSubtitle').textContent = 'Se muestra el historial de 28 días reales en memoria y la comparación directa entre el dato real (negro) y el predicho por GRU (verde).';
+      } else {
+        document.getElementById('d1RealValue').textContent = 'Sin registro';
+        document.getElementById('d1RealSub').textContent = 'fecha fuera de 2021–2025';
+        document.getElementById('d1ErrValue').textContent = '—';
+        document.getElementById('d1ErrPct').textContent = 'solo proyección futura';
+        document.getElementById('d1ChartSubtitle').textContent = 'Fecha posterior al histórico 2021–2025: se muestra la ventana base de 28 días y la proyección GRU.';
+      }
+
+      if (charts.directOne) charts.directOne.destroy();
+      const labels = [...hist.map(x => x.fecha), data.fecha_objetivo];
+      const realSeries = [...hist.map(x => x.demanda_m3), hasReal ? real : null];
+      const predConnector = hist.length
+        ? [...hist.slice(0, hist.length - 1).map(() => null), hist[hist.length - 1].demanda_m3, pred]
+        : [pred];
+
+      charts.directOne = new Chart(document.getElementById('directOneChart'), {
+        type: 'line',
+        data: {
+          labels,
+          datasets: [
+            {
+              label: hasReal ? 'Dato Real (2021–2025)' : 'Historial Base (28d)',
+              data: realSeries,
+              borderColor: '#0f172a',
+              backgroundColor: 'rgba(15, 23, 42, 0.06)',
+              fill: true,
+              borderWidth: 2.5,
+              pointRadius: labels.map((_, i) => i === labels.length - 1 ? (hasReal ? 7 : 0) : 3),
+              pointBackgroundColor: labels.map((_, i) => i === labels.length - 1 ? '#0f172a' : '#334155'),
+              pointBorderColor: '#ffffff',
+              pointBorderWidth: 2,
+              tension: 0.2
+            },
+            {
+              label: 'Dato Predicho (GRU)',
+              data: predConnector,
+              borderColor: '#10b981',
+              borderDash: [6, 4],
+              borderWidth: 3,
+              pointRadius: labels.map((_, i) => i === labels.length - 1 ? 10 : 0),
+              pointStyle: 'rectRot',
+              pointBackgroundColor: '#10b981',
+              pointBorderColor: '#064e3b',
+              pointBorderWidth: 2.5
+            },
+            {
+              label: 'Umbral Alerta (4,450 m³)',
+              data: labels.map(() => UMBRAL_ALERTA),
+              borderColor: '#ef4444',
+              borderDash: [5, 5],
+              borderWidth: 1.8,
+              pointRadius: 0
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: 'index', intersect: false },
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              backgroundColor: '#0f172a',
+              padding: 12,
+              callbacks: {
+                label: ctx => {
+                  if (ctx.parsed.y === null) return null;
+                  if (ctx.datasetIndex === 1 && ctx.dataIndex < labels.length - 1) return null;
+                  return `${ctx.dataset.label}: ${ctx.parsed.y.toFixed(1)} m³`;
+                }
+              }
+            }
+          },
+          scales: {
+            y: { title: { display: true, text: 'Demanda (m³/día)', font: { weight: 'bold' } } },
+            x: { ticks: { maxTicksLimit: 10 } }
+          }
+        }
+      });
+
+      directOneResults.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    // Ejecutar varios días seguidos directo
+    runDirectMultiBtn.addEventListener('click', async () => {
+      directAlertBox.classList.add('hidden');
+      const fecha_inicio = directStartDate.value;
+      const dias = parseInt(directDays.value, 10);
+      const temp_c = parseFloat(directMultiTemp.value);
+      const lluvia_mm = parseFloat(directMultiRain.value);
+      const usar_feriados_pe = directUseHolidays.checked;
+
+      if (!fecha_inicio) return showDirectError('Selecciona una fecha de inicio.');
+      if (isNaN(dias) || dias < 1 || dias > 90) return showDirectError('La cantidad de días debe estar entre 1 y 90.');
+      if (isNaN(temp_c) || isNaN(lluvia_mm)) return showDirectError('Ingresa valores numéricos válidos de temperatura y lluvia.');
+
+      runDirectMultiBtn.disabled = true;
+      const t0 = performance.now();
+      try {
+        const res = await fetch(`${API_BASE}/predecir_futuro_lote`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ fecha_inicio, dias, temp_c, lluvia_mm, usar_feriados_pe })
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+        const data = await res.json();
+        const elapsed = ((performance.now() - t0) / 1000).toFixed(2);
+        lastDirectMultiResults = data.resultados || [];
+        renderDirectMulti(lastDirectMultiResults, elapsed);
+      } catch (err) {
+        showDirectError(`Error al proyectar horizonte: <strong>${err.message}</strong>`);
+      } finally {
+        runDirectMultiBtn.disabled = false;
+      }
+    });
+
+    function renderDirectMulti(rows, elapsedSec) {
+      if (!rows.length) return;
+      directOneResults.classList.add('hidden');
+      directMultiResults.classList.remove('hidden');
+
+      const n = rows.length;
+      const preds = rows.map(r => Number(r.demanda_predicha_m3));
+      const total = preds.reduce((a, b) => a + b, 0);
+      const avg = total / n;
+      const minVal = Math.min(...preds);
+      const maxRow = rows.reduce((best, r) => Number(r.demanda_predicha_m3) > Number(best.demanda_predicha_m3) ? r : best, rows[0]);
+      const alerts = rows.filter(r => r.alerta_bombeo_alto).length;
+
+      const withReal = rows.filter(r => r.demanda_real_m3 !== null && r.demanda_real_m3 !== undefined);
+      let maeText = '—';
+      let mapeText = '—';
+      let extraResumen = 'Las fechas seleccionadas son posteriores al histórico 2021–2025, por lo que no existe dato real para contrastar.';
+
+      if (withReal.length > 0) {
+        const mae = withReal.reduce((s, r) => s + Math.abs(Number(r.demanda_real_m3) - Number(r.demanda_predicha_m3)), 0) / withReal.length;
+        const mape = withReal.reduce((s, r) => s + (Math.abs(Number(r.demanda_real_m3) - Number(r.demanda_predicha_m3)) / Number(r.demanda_real_m3)) * 100, 0) / withReal.length;
+        maeText = mae.toFixed(1);
+        mapeText = `${mape.toFixed(2)}%`;
+        extraResumen = `Se contrastaron <strong>${withReal.length} de ${n} día(s)</strong> contra el histórico real 2021–2025 en memoria, con un error medio de <strong>${mae.toFixed(1)} m³/día (${mape.toFixed(2)}%)</strong>.`;
+      }
+
+      document.getElementById('dmTitle').textContent = `Proyección de ${n} día(s): del ${rows[0].fecha_objetivo} al ${rows[n - 1].fecha_objetivo}`;
+      document.getElementById('dmSummary').innerHTML =
+        `Generado en <strong>${elapsedSec} s</strong> con condiciones de <strong>${rows[0].temp_c}°C</strong> y <strong>${rows[0].lluvia_mm} mm</strong> de lluvia. ` +
+        `${extraResumen} Se proyectan <strong>${alerts} alerta(s) de bombeo alto</strong> (&ge; 4,450 m³).`;
+
+      document.getElementById('dmAvgPred').textContent = avg.toLocaleString('es-PE', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+      document.getElementById('dmMaxPred').textContent = Number(maxRow.demanda_predicha_m3).toLocaleString('es-PE', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+      document.getElementById('dmMaxDate').textContent = `m³ el ${maxRow.fecha_objetivo}`;
+
+      document.getElementById('dmKpiMae').textContent = maeText;
+      document.getElementById('dmKpiMape').textContent = mapeText;
+      document.getElementById('dmKpiMin').textContent = minVal.toLocaleString('es-PE', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+      document.getElementById('dmKpiTotal').textContent = Math.round(total).toLocaleString('es-PE');
+      document.getElementById('dmKpiAlerts').textContent = alerts;
+      document.getElementById('dmKpiTime').textContent = `${elapsedSec} s`;
+
+      const tbody = document.getElementById('directMultiTable');
+      tbody.innerHTML = rows.map(r => {
+        const hasR = r.demanda_real_m3 !== null && r.demanda_real_m3 !== undefined;
+        const realV = hasR ? Number(r.demanda_real_m3) : null;
+        const predV = Number(r.demanda_predicha_m3);
+        const errAbs = hasR ? Math.abs(realV - predV) : null;
+        const errPct = hasR ? (errAbs / realV) * 100 : null;
+        return `
+        <tr class="hover:bg-slate-50 transition">
+          <td class="px-3.5 py-2.5 font-mono text-slate-700">${r.fecha_objetivo}</td>
+          <td class="px-3.5 py-2.5 text-slate-600">${getDayName(r.fecha_objetivo)}</td>
+          <td class="px-3.5 py-2.5 text-right font-semibold text-slate-800">${hasR ? realV.toFixed(1) : '<span class="text-slate-400">—</span>'}</td>
+          <td class="px-3.5 py-2.5 text-right font-extrabold text-emerald-800 bg-emerald-50/70">${predV.toFixed(1)}</td>
+          <td class="px-3.5 py-2.5 text-right text-slate-600">${hasR ? errAbs.toFixed(1) : '<span class="text-slate-400">—</span>'}</td>
+          <td class="px-3.5 py-2.5 text-right text-slate-600">${hasR ? errPct.toFixed(2) + '%' : '<span class="text-slate-400">—</span>'}</td>
+          <td class="px-3.5 py-2.5 text-center">
+            ${r.alerta_bombeo_alto
+              ? '<span class="bg-rose-100 text-rose-800 px-2.5 py-0.5 rounded-full font-bold">Bombeo alto</span>'
+              : '<span class="bg-emerald-100 text-emerald-800 px-2.5 py-0.5 rounded-full font-medium">Normal</span>'}
+          </td>
+        </tr>`;
+      }).join('');
+
+      if (charts.directMulti) charts.directMulti.destroy();
+      const realSeries = rows.map(r => (r.demanda_real_m3 !== null && r.demanda_real_m3 !== undefined) ? Number(r.demanda_real_m3) : null);
+
+      charts.directMulti = new Chart(document.getElementById('directMultiChart'), {
+        type: 'line',
+        data: {
+          labels: rows.map(r => r.fecha_objetivo),
+          datasets: [
+            {
+              label: 'Dato Real (2021–2025)',
+              data: realSeries,
+              borderColor: '#0f172a',
+              backgroundColor: 'rgba(15, 23, 42, 0.05)',
+              fill: false,
+              borderWidth: 2.5,
+              pointRadius: n > 60 ? 0 : 3.5,
+              pointBackgroundColor: '#0f172a',
+              pointBorderColor: '#ffffff',
+              pointBorderWidth: 1.5,
+              tension: 0.15,
+              spanGaps: false
+            },
+            {
+              label: 'Dato Predicho (GRU)',
+              data: preds,
+              borderColor: '#10b981',
+              borderDash: [7, 4],
+              backgroundColor: 'rgba(16, 185, 129, 0.10)',
+              fill: false,
+              borderWidth: 3,
+              pointStyle: 'rectRot',
+              pointRadius: n > 60 ? 0 : 4.5,
+              pointBackgroundColor: '#10b981',
+              pointBorderColor: '#065f46',
+              pointBorderWidth: 1.5,
+              tension: 0.15
+            },
+            {
+              label: 'Umbral Alerta (4,450 m³)',
+              data: rows.map(() => UMBRAL_ALERTA),
+              borderColor: '#ef4444',
+              borderDash: [3, 4],
+              borderWidth: 1.8,
+              pointRadius: 0
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: 'index', intersect: false },
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              backgroundColor: '#0f172a',
+              padding: 12,
+              callbacks: {
+                afterBody: items => {
+                  const idx = items[0]?.dataIndex;
+                  if (idx === undefined) return '';
+                  const r = rows[idx];
+                  if (r.demanda_real_m3 !== null && r.demanda_real_m3 !== undefined) {
+                    const diff = Math.abs(Number(r.demanda_real_m3) - Number(r.demanda_predicha_m3));
+                    const pct = (diff / Number(r.demanda_real_m3)) * 100;
+                    return `\nDiferencia: ${diff.toFixed(1)} m³ (${pct.toFixed(2)}%)`;
+                  }
+                  return '';
+                }
+              }
+            }
+          },
+          scales: {
+            y: { title: { display: true, text: 'Demanda (m³/día)', font: { weight: 'bold' } } },
+            x: { ticks: { maxTicksLimit: 12 } }
+          }
+        }
+      });
+
+      directMultiResults.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    document.getElementById('exportDirectMultiBtn').addEventListener('click', () => {
+      if (!lastDirectMultiResults.length) return;
+      const header = 'fecha,dia,dato_real_m3,demanda_predicha_gru_m3,error_abs_m3,error_pct,alerta_bombeo_alto\n';
+      const body = lastDirectMultiResults.map(r => {
+        const hasR = r.demanda_real_m3 !== null && r.demanda_real_m3 !== undefined;
+        const realStr = hasR ? Number(r.demanda_real_m3).toFixed(2) : '';
+        const errAbs = hasR ? Math.abs(Number(r.demanda_real_m3) - Number(r.demanda_predicha_m3)).toFixed(2) : '';
+        const errPct = hasR ? ((Math.abs(Number(r.demanda_real_m3) - Number(r.demanda_predicha_m3)) / Number(r.demanda_real_m3)) * 100).toFixed(2) : '';
+        return `${r.fecha_objetivo},${getDayName(r.fecha_objetivo)},${realStr},${Number(r.demanda_predicha_m3).toFixed(2)},${errAbs},${errPct},${r.alerta_bombeo_alto}`;
+      }).join('\n');
+      const blob = new Blob([header + body], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'pronostico_directo_sectorB.csv';
+      a.click();
+    });
+
+    // ===================================================================
+    // MODO B: VALIDACIÓN CON CSV (ORIGINAL)
+    // ===================================================================
+    const dropzone = document.getElementById('dropzone');
+    const csvInput = document.getElementById('csvInput');
+    const fileNameEl = document.getElementById('fileName');
+    const alertBox = document.getElementById('alertBox');
+    const windowSummary = document.getElementById('windowSummary');
+    const configSection = document.getElementById('configSection');
+
+    const tabExact = document.getElementById('tabExact');
+    const tabBatch = document.getElementById('tabBatch');
+    const exactPanel = document.getElementById('exactPanel');
+    const batchPanel = document.getElementById('batchPanel');
+
+    const exactDateInput = document.getElementById('exactDate');
+    const exactHistoryInfo = document.getElementById('exactHistoryInfo');
+    const exactError = document.getElementById('exactError');
+    const runExactBtn = document.getElementById('runExactBtn');
+
+    const batchStartInput = document.getElementById('batchStart');
+    const batchEndInput = document.getElementById('batchEnd');
+    const batchCountInfo = document.getElementById('batchCountInfo');
+    const batchError = document.getElementById('batchError');
+    const runBatchBtn = document.getElementById('runBatchBtn');
+
+    const exactResultsSection = document.getElementById('exactResultsSection');
+    const batchResultsSection = document.getElementById('batchResultsSection');
+
+    function setMode(mode) {
+      if (mode === 'exact') {
+        tabExact.className = 'px-4 py-2 rounded-lg text-xs font-bold transition bg-white text-blue-700 shadow-sm';
+        tabBatch.className = 'px-4 py-2 rounded-lg text-xs font-bold transition text-slate-600 hover:text-slate-900';
+        exactPanel.classList.remove('hidden');
+        batchPanel.classList.add('hidden');
+      } else {
+        tabBatch.className = 'px-4 py-2 rounded-lg text-xs font-bold transition bg-white text-blue-700 shadow-sm';
+        tabExact.className = 'px-4 py-2 rounded-lg text-xs font-bold transition text-slate-600 hover:text-slate-900';
+        batchPanel.classList.remove('hidden');
+        exactPanel.classList.add('hidden');
+      }
+    }
+    tabExact.addEventListener('click', () => setMode('exact'));
+    tabBatch.addEventListener('click', () => setMode('batch'));
+
+    dropzone.addEventListener('click', () => csvInput.click());
+    dropzone.addEventListener('dragover', e => { e.preventDefault(); dropzone.classList.add('border-blue-500', 'bg-blue-50/60'); });
+    dropzone.addEventListener('dragleave', () => dropzone.classList.remove('border-blue-500', 'bg-blue-50/60'));
+    dropzone.addEventListener('drop', e => {
+      e.preventDefault();
+      dropzone.classList.remove('border-blue-500', 'bg-blue-50/60');
+      if (e.dataTransfer.files.length) handleFile(e.dataTransfer.files[0]);
+    });
+    csvInput.addEventListener('change', e => { if (e.target.files.length) handleFile(e.target.files[0]); });
+
+    function showAlert(msg, type = 'info') {
+      const styles = {
+        error: 'bg-rose-50 border border-rose-200 text-rose-800',
+        warn: 'bg-amber-50 border border-amber-200 text-amber-900',
+        ok: 'bg-emerald-50 border border-emerald-200 text-emerald-900',
+        info: 'bg-blue-50 border border-blue-200 text-blue-900'
+      };
+      alertBox.className = `mt-4 rounded-xl p-3.5 text-sm ${styles[type]}`;
+      alertBox.innerHTML = msg;
+      alertBox.classList.remove('hidden');
+    }
+
+    function handleFile(file) {
+      if (!file.name.toLowerCase().endsWith('.csv')) {
+        showAlert('El archivo debe estar en formato <strong>.csv</strong>.', 'error');
+        return;
+      }
+      fileNameEl.textContent = `Archivo cargado: ${file.name}`;
+      fileNameEl.classList.remove('hidden');
+
+      Papa.parse(file, {
+        header: true,
+        skipEmptyLines: true,
+        complete: res => validateCSV(res.data, res.meta.fields || [])
+      });
+    }
+
+    function validateCSV(rows, fields) {
+      const required = ['fecha', 'demanda_m3', 'temp_c', 'lluvia_mm', 'feriado'];
+      const missing = required.filter(c => !fields.includes(c));
+      if (missing.length) {
+        configSection.classList.add('hidden');
+        windowSummary.classList.add('hidden');
+        showAlert(`Faltan columnas obligatorias en el CSV: <strong>${missing.join(', ')}</strong>.`, 'error');
+        return;
+      }
+
+      const warnings = [];
+      const byDate = new Map();
+      let invalidos = 0, imputados = 0, duplicados = 0;
+
+      for (const r of rows) {
+        const fecha = (r.fecha || '').trim();
+        const demanda = parseFloat(r.demanda_m3);
+        const temp = parseFloat(r.temp_c);
+        const lluvia = parseFloat(r.lluvia_mm);
+        const feriado = parseInt(parseFloat(r.feriado));
+
+        if (
+          !/^\d{4}-\d{2}-\d{2}$/.test(fecha) ||
+          isNaN(temp) || temp < -10 || temp > 45 ||
+          isNaN(lluvia) || lluvia < 0 || lluvia > 300 ||
+          isNaN(feriado) || (feriado !== 0 && feriado !== 1)
+        ) {
+          invalidos++;
+          continue;
+        }
+
+        if (byDate.has(fecha)) duplicados++;
+        const demandaValida = (!isNaN(demanda) && demanda > 500 && demanda < 15000) ? demanda : null;
+        byDate.set(fecha, { fecha, demanda_m3: demandaValida, temp_c: temp, lluvia_mm: lluvia, feriado });
+      }
+
+      const tempRows = Array.from(byDate.values()).sort((a, b) => a.fecha.localeCompare(b.fecha));
+
+      for (let i = 0; i < tempRows.length; i++) {
+        if (tempRows[i].demanda_m3 === null) {
+          let prev = i - 1;
+          while (prev >= 0 && tempRows[prev].demanda_m3 === null) prev--;
+          let next = i + 1;
+          while (next < tempRows.length && tempRows[next].demanda_m3 === null) next++;
+
+          if (prev >= 0 && next < tempRows.length) {
+            const frac = (i - prev) / (next - prev);
+            tempRows[i].demanda_m3 = Number((tempRows[prev].demanda_m3 + frac * (tempRows[next].demanda_m3 - tempRows[prev].demanda_m3)).toFixed(1));
+            imputados++;
+          } else if (prev >= 0) {
+            tempRows[i].demanda_m3 = tempRows[prev].demanda_m3;
+            imputados++;
+          } else if (next < tempRows.length) {
+            tempRows[i].demanda_m3 = tempRows[next].demanda_m3;
+            imputados++;
+          }
+        }
+      }
+
+      const clean = tempRows.filter(r => r.demanda_m3 !== null);
+
+      if (clean.length < 29) {
+        configSection.classList.add('hidden');
+        windowSummary.classList.add('hidden');
+        exactResultsSection.classList.add('hidden');
+        batchResultsSection.classList.add('hidden');
+        showAlert(`El archivo tiene solo <strong>${clean.length}</strong> días válidos. El modelo GRU exige mínimo <strong>29 días</strong> (28 de historial previo + 1 día a predecir).`, 'error');
+        return;
+      }
+
+      if (invalidos > 0) warnings.push(`${invalidos} fila(s) con formato o rango inválido omitida(s)`);
+      if (duplicados > 0) warnings.push(`${duplicados} fecha(s) duplicada(s) consolidada(s)`);
+      if (imputados > 0) warnings.push(`${imputados} valor(es) faltante(s) de demanda completado(s) por interpolación`);
+
+      parsedRows = clean;
+      dateToIndex = new Map(clean.map((r, idx) => [r.fecha, idx]));
+      minValidDate = clean[28].fecha;
+      maxValidDate = clean[clean.length - 1].fecha;
+      const validCount = clean.length - 28;
+
+      document.getElementById('sumTotal').textContent = `${clean.length} días (${clean[0].fecha} a ${maxValidDate})`;
+      document.getElementById('sumBlocked').textContent = `28 días (${clean[0].fecha} a ${clean[27].fecha})`;
+      document.getElementById('sumValid').textContent = `${validCount} día(s) (${minValidDate} a ${maxValidDate})`;
+      windowSummary.classList.remove('hidden');
+
+      exactDateInput.min = minValidDate;
+      exactDateInput.max = maxValidDate;
+      exactDateInput.value = maxValidDate;
+
+      batchStartInput.min = minValidDate;
+      batchStartInput.max = maxValidDate;
+      batchEndInput.min = minValidDate;
+      batchEndInput.max = maxValidDate;
+
+      const defaultStartIdx = Math.max(28, clean.length - 30);
+      batchStartInput.value = clean[defaultStartIdx].fecha;
+      batchEndInput.value = maxValidDate;
+
+      document.querySelectorAll('.presetBtn').forEach(btn => {
+        const p = btn.dataset.preset;
+        if (p === 'all') {
+          btn.textContent = `Todo lo disponible (${validCount} días)`;
+          btn.disabled = false;
+        } else {
+          const days = Number(p);
+          if (validCount < days) {
+            btn.classList.add('opacity-40', 'cursor-not-allowed');
+            btn.disabled = true;
+          } else {
+            btn.classList.remove('opacity-40', 'cursor-not-allowed');
+            btn.disabled = false;
+          }
+        }
+      });
+
+      updateExactValidation();
+      updateBatchValidation();
+
+      configSection.classList.remove('hidden');
+      exactResultsSection.classList.add('hidden');
+      batchResultsSection.classList.add('hidden');
+
+      if (warnings.length) {
+        showAlert(`CSV listo con ajustes automáticos:<br>&bull; ${warnings.join('<br>&bull; ')}`, 'warn');
+      } else {
+        showAlert(`CSV validado correctamente. Ya puedes elegir una <strong>fecha exacta</strong> o un <strong>rango por lote</strong>.`, 'ok');
+      }
+    }
+
+    function updateExactValidation() {
+      const val = exactDateInput.value;
+      if (!val || !dateToIndex.has(val)) {
+        exactHistoryInfo.textContent = 'Fecha no disponible en el CSV';
+        exactError.textContent = `Elige una fecha existente entre ${minValidDate} y ${maxValidDate}.`;
+        exactError.classList.remove('hidden');
+        runExactBtn.disabled = true;
+        return null;
+      }
+      const idx = dateToIndex.get(val);
+      if (idx < 28) {
+        exactHistoryInfo.textContent = `Solo tiene ${idx} día(s) previo(s) (faltan ${28 - idx})`;
+        exactError.textContent = `Esta fecha no se puede predecir: requiere mínimo 28 días anteriores. Primera fecha válida: ${minValidDate}.`;
+        exactError.classList.remove('hidden');
+        runExactBtn.disabled = true;
+        return null;
+      }
+      exactHistoryInfo.textContent = `Del ${parsedRows[idx - 28].fecha} al ${parsedRows[idx - 1].fecha}`;
+      exactError.classList.add('hidden');
+      runExactBtn.disabled = false;
+      return idx;
+    }
+    exactDateInput.addEventListener('change', updateExactValidation);
+    exactDateInput.addEventListener('input', updateExactValidation);
+
+    function getBatchRangeIndices() {
+      const sd = batchStartInput.value;
+      const ed = batchEndInput.value;
+      if (!sd || !ed) return { error: 'Selecciona fecha inicial y final.' };
+      if (sd < minValidDate) return { error: `La fecha inicial no puede ser menor a ${minValidDate} (se requieren 28 días previos).` };
+      if (ed > maxValidDate) return { error: `La fecha final no puede superar ${maxValidDate}.` };
+      if (sd > ed) return { error: 'La fecha "Desde" no puede ser mayor que "Hasta".' };
+
+      const startIdx = parsedRows.findIndex((r, i) => i >= 28 && r.fecha >= sd);
+      let endIdx = -1;
+      for (let i = parsedRows.length - 1; i >= 28; i--) {
+        if (parsedRows[i].fecha <= ed) { endIdx = i; break; }
+      }
+      if (startIdx === -1 || endIdx === -1 || startIdx > endIdx) {
+        return { error: 'No hay fechas válidas dentro de ese rango.' };
+      }
+      return { startIdx, endIdx, count: endIdx - startIdx + 1 };
+    }
+
+    function updateBatchValidation() {
+      const info = getBatchRangeIndices();
+      if (info.error) {
+        batchCountInfo.textContent = '0 días';
+        batchError.textContent = info.error;
+        batchError.classList.remove('hidden');
+        runBatchBtn.disabled = true;
+      } else {
+        batchCountInfo.textContent = `${info.count} día(s) (${parsedRows[info.startIdx].fecha} a ${parsedRows[info.endIdx].fecha})`;
+        batchError.classList.add('hidden');
+        runBatchBtn.disabled = false;
+      }
+    }
+    batchStartInput.addEventListener('change', updateBatchValidation);
+    batchEndInput.addEventListener('change', updateBatchValidation);
+
+    document.querySelectorAll('.presetBtn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (btn.disabled || !parsedRows.length) return;
+        const p = btn.dataset.preset;
+        const endIdx = parsedRows.length - 1;
+        const startIdx = p === 'all' ? 28 : Math.max(28, parsedRows.length - Number(p));
+        batchStartInput.value = parsedRows[startIdx].fecha;
+        batchEndInput.value = parsedRows[endIdx].fecha;
+        updateBatchValidation();
+      });
+    });
+
+    function buildPayloadItem(idx) {
+      const t = parsedRows[idx];
+      const w = parsedRows.slice(idx - 28, idx);
+      return {
+        fecha_objetivo: t.fecha,
+        temp_c: t.temp_c,
+        lluvia_mm: t.lluvia_mm,
+        feriado: t.feriado,
+        historial_28d: w.map(x => ({
+          fecha: x.fecha,
+          demanda_m3: x.demanda_m3,
+          temp_c: x.temp_c,
+          lluvia_mm: x.lluvia_mm,
+          feriado: x.feriado
+        }))
+      };
+    }
+
+    runExactBtn.addEventListener('click', async () => {
+      const idx = updateExactValidation();
+      if (idx === null) return;
+
+      const progressBox = document.getElementById('progressBox');
+      const progressBar = document.getElementById('progressBar');
+      const progressText = document.getElementById('progressText');
+      const progressPct = document.getElementById('progressPct');
+
+      progressBox.classList.remove('hidden');
+      progressText.textContent = `Calculando predicción GRU para ${parsedRows[idx].fecha}...`;
+      progressBar.style.width = '50%';
+      progressPct.textContent = '50%';
+      runExactBtn.disabled = true;
+
+      const t0 = performance.now();
+      try {
+        const item = buildPayloadItem(idx);
+        const res = await fetch(`${API_BASE}/predecir`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(item)
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+        const data = await res.json();
+        const elapsed = ((performance.now() - t0) / 1000).toFixed(2);
+
+        progressBar.style.width = '100%';
+        progressPct.textContent = '100%';
+
+        renderExactResult(idx, data, elapsed);
+        progressBox.classList.add('hidden');
+      } catch (err) {
+        showAlert(`Error al consultar la API:<br><strong>${err.message}</strong>`, 'error');
+        progressBox.classList.add('hidden');
+      } finally {
+        runExactBtn.disabled = false;
+      }
+    });
+
+    function renderExactResult(idx, data, elapsedSec) {
+      batchResultsSection.classList.add('hidden');
+      exactResultsSection.classList.remove('hidden');
+
+      const target = parsedRows[idx];
+      const history28 = parsedRows.slice(idx - 28, idx);
+      const pred = Number(data.demanda_predicha_m3);
+      const real = target.demanda_m3;
+      const errAbs = Math.abs(real - pred);
+      const errPct = (errAbs / real) * 100;
+      const alerta = Boolean(data.alerta_bombeo_alto);
+
+      document.getElementById('exDateBadge').textContent = target.fecha;
+      const alertEl = document.getElementById('exAlertBadge');
+      if (alerta) {
+        alertEl.textContent = 'ALERTA: BOMBEO ALTO';
+        alertEl.className = 'bg-rose-500 text-white px-3 py-1 rounded-full text-xs font-extrabold shadow';
+      } else {
+        alertEl.textContent = 'OPERACIÓN NORMAL';
+        alertEl.className = 'bg-emerald-950/50 text-emerald-200 border border-emerald-300/40 px-3 py-1 rounded-full text-xs font-bold';
+      }
+
+      document.getElementById('exPredValue').textContent = pred.toLocaleString('es-PE', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+      document.getElementById('exRealValue').textContent = `${real.toLocaleString('es-PE', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} m³`;
+      document.getElementById('exErrValue').textContent = `${errAbs.toFixed(1)} m³`;
+      document.getElementById('exErrPct').textContent = `Desviación: ${errPct.toFixed(2)}%`;
+      document.getElementById('exTimeValue').textContent = `${elapsedSec} s`;
+      document.getElementById('exCondiciones').textContent =
+        `Condiciones del día: Temperatura ${target.temp_c}°C • Lluvia ${target.lluvia_mm} mm • ${target.feriado === 1 ? 'Día feriado' : 'Día regular'}`;
+
+      if (charts.exact) charts.exact.destroy();
+      const labels = [...history28.map(d => d.fecha), target.fecha];
+      const realSeries = [...history28.map(d => d.demanda_m3), real];
+      const predConnector = [...history28.slice(0, 27).map(() => null), history28[27].demanda_m3, pred];
+
+      charts.exact = new Chart(document.getElementById('exactChart'), {
+        type: 'line',
+        data: {
+          labels,
+          datasets: [
+            {
+              label: 'Dato Real (CSV)',
+              data: realSeries,
+              borderColor: '#0f172a',
+              backgroundColor: 'rgba(15, 23, 42, 0.06)',
+              fill: true,
+              borderWidth: 2.5,
+              pointRadius: labels.map((_, i) => i === labels.length - 1 ? 7 : 3),
+              pointBackgroundColor: labels.map((_, i) => i === labels.length - 1 ? '#0f172a' : '#334155'),
+              pointBorderColor: '#ffffff',
+              pointBorderWidth: 2,
+              tension: 0.2
+            },
+            {
+              label: 'Proyección al Dato Predicho (GRU)',
+              data: predConnector,
+              borderColor: '#10b981',
+              borderDash: [6, 4],
+              borderWidth: 3,
+              pointRadius: labels.map((_, i) => i === labels.length - 1 ? 9 : 0),
+              pointStyle: 'rectRot',
+              pointBackgroundColor: '#10b981',
+              pointBorderColor: '#064e3b',
+              pointBorderWidth: 2.5
+            },
+            {
+              label: 'Umbral Alerta (4,450 m³)',
+              data: labels.map(() => UMBRAL_ALERTA),
+              borderColor: '#ef4444',
+              borderDash: [5, 5],
+              borderWidth: 1.8,
+              pointRadius: 0
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: 'index', intersect: false },
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              backgroundColor: '#0f172a',
+              padding: 12,
+              callbacks: {
+                label: ctx => {
+                  if (ctx.parsed.y === null) return null;
+                  if (ctx.datasetIndex === 1 && ctx.dataIndex < labels.length - 1) return null;
+                  return `${ctx.dataset.label}: ${ctx.parsed.y.toFixed(1)} m³`;
+                }
+              }
+            }
+          },
+          scales: {
+            y: { title: { display: true, text: 'Demanda (m³/día)', font: { weight: 'bold' } } },
+            x: { ticks: { maxTicksLimit: 10 } }
+          }
+        }
+      });
+
+      exactResultsSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    runBatchBtn.addEventListener('click', async () => {
+      const info = getBatchRangeIndices();
+      if (info.error) return;
+
+      const items = [];
+      const reals = [];
+      for (let i = info.startIdx; i <= info.endIdx; i++) {
+        items.push(buildPayloadItem(i));
+        reals.push(parsedRows[i].demanda_m3);
+      }
+
+      const progressBox = document.getElementById('progressBox');
+      const progressBar = document.getElementById('progressBar');
+      const progressText = document.getElementById('progressText');
+      const progressPct = document.getElementById('progressPct');
+
+      progressBox.classList.remove('hidden');
+      progressBar.style.width = '0%';
+      progressPct.textContent = '0%';
+      runBatchBtn.disabled = true;
+
+      const t0 = performance.now();
+      try {
+        const predictions = [];
+        const totalBatches = Math.ceil(items.length / MAX_LOTE);
+
+        for (let b = 0; b < totalBatches; b++) {
+          const chunk = items.slice(b * MAX_LOTE, (b + 1) * MAX_LOTE);
+          progressText.textContent = `Procesando lote ${b + 1} de ${totalBatches} (${chunk.length} días)...`;
+
+          const res = await fetch(`${API_BASE}/predecir_lote`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ items: chunk })
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+          const data = await res.json();
+          const list = Array.isArray(data) ? data : (data.predicciones || data.resultados || data.items || []);
+          predictions.push(...list);
+
+          const pct = Math.round(((b + 1) / totalBatches) * 100);
+          progressBar.style.width = `${pct}%`;
+          progressPct.textContent = `${pct}%`;
+        }
+
+        const elapsedSec = ((performance.now() - t0) / 1000).toFixed(2);
+        lastBatchResults = predictions.map((p, idx) => {
+          const real = reals[idx];
+          const pred = Number(p.demanda_predicha_m3);
+          const errAbs = Math.abs(real - pred);
+          const errPct = (errAbs / real) * 100;
+          return {
+            fecha: p.fecha_objetivo,
+            real,
+            pred,
+            residuo: real - pred,
+            errAbs,
+            errPct,
+            alerta: Boolean(p.alerta_bombeo_alto)
+          };
+        });
+
+        renderBatchResults(lastBatchResults, elapsedSec);
+        progressBox.classList.add('hidden');
+      } catch (err) {
+        showAlert(`Error al procesar el lote:<br><strong>${err.message}</strong>`, 'error');
+        progressBox.classList.add('hidden');
+      } finally {
+        runBatchBtn.disabled = false;
+      }
+    });
+
+    function renderBatchResults(rows, elapsedSec) {
+      exactResultsSection.classList.add('hidden');
+      batchResultsSection.classList.remove('hidden');
+
+      const n = rows.length;
+      const mae = rows.reduce((s, r) => s + r.errAbs, 0) / n;
+      const mape = rows.reduce((s, r) => s + r.errPct, 0) / n;
+      const mse = rows.reduce((s, r) => s + r.residuo * r.residuo, 0) / n;
+      const rmse = Math.sqrt(mse);
+      const meanReal = rows.reduce((s, r) => s + r.real, 0) / n;
+      const meanPred = rows.reduce((s, r) => s + r.pred, 0) / n;
+      const ssTot = rows.reduce((s, r) => s + Math.pow(r.real - meanReal, 2), 0);
+      const ssRes = rows.reduce((s, r) => s + Math.pow(r.residuo, 2), 0);
+      const r2 = ssTot > 0 ? 1 - ssRes / ssTot : 0;
+      const alerts = rows.filter(r => r.alerta).length;
+      const maxRow = rows.reduce((best, r) => r.pred > best.pred ? r : best, rows[0]);
+
+      document.getElementById('batchHeroTitle').textContent = `Evaluación de ${n} día(s): del ${rows[0].fecha} al ${rows[n - 1].fecha}`;
+      document.getElementById('heroAvgPred').textContent = meanPred.toLocaleString('es-PE', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+      document.getElementById('heroMaxPred').textContent = maxRow.pred.toLocaleString('es-PE', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+      document.getElementById('heroMaxDate').textContent = `m³ el ${maxRow.fecha}`;
+
+      const calidad = mape < 3 ? 'muy alta precisión' : mape < 6 ? 'buena precisión operativa' : 'precisión moderada';
+      document.getElementById('interpretationText').innerHTML =
+        `Procesado en <strong>${elapsedSec} s</strong> usando ventanas reales de 28 días previos. ` +
+        `La desviación media frente a los registros reales es de <strong>${mae.toFixed(1)} m³/día (${mape.toFixed(2)}%)</strong>, lo que refleja una <strong>${calidad}</strong>. ` +
+        `Se detectaron <strong>${alerts} alerta(s) de bombeo alto</strong> (&ge; 4,450 m³).`;
+
+      document.getElementById('kpiMae').textContent = mae.toFixed(1);
+      document.getElementById('kpiMape').textContent = `${mape.toFixed(2)}%`;
+      document.getElementById('kpiRmse').textContent = rmse.toFixed(1);
+      document.getElementById('kpiR2').textContent = r2.toFixed(3);
+      document.getElementById('kpiAlerts').textContent = alerts;
+      document.getElementById('kpiTime').textContent = `${elapsedSec} s`;
+
+      const tbody = document.getElementById('resultsTable');
+      tbody.innerHTML = rows.map(r => `
+        <tr class="hover:bg-slate-50 transition">
+          <td class="px-3.5 py-2.5 font-mono text-slate-700">${r.fecha}</td>
+          <td class="px-3.5 py-2.5 text-right text-slate-700">${r.real.toFixed(1)}</td>
+          <td class="px-3.5 py-2.5 text-right font-extrabold text-emerald-800 bg-emerald-50/70">${r.pred.toFixed(1)}</td>
+          <td class="px-3.5 py-2.5 text-right text-slate-600">${r.errAbs.toFixed(1)}</td>
+          <td class="px-3.5 py-2.5 text-right text-slate-600">${r.errPct.toFixed(2)}%</td>
+          <td class="px-3.5 py-2.5 text-center">
+            ${r.alerta
+              ? '<span class="bg-rose-100 text-rose-800 px-2.5 py-0.5 rounded-full font-bold">Bombeo alto</span>'
+              : '<span class="bg-emerald-100 text-emerald-800 px-2.5 py-0.5 rounded-full font-medium">Normal</span>'}
+          </td>
+        </tr>
+      `).join('');
+
+      drawBatchCharts(rows);
+      batchResultsSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    function drawBatchCharts(rows) {
+      ['ts', 'sc', 'hist'].forEach(k => { if (charts[k]) charts[k].destroy(); });
+
+      charts.ts = new Chart(document.getElementById('timeSeriesChart'), {
+        type: 'line',
+        data: {
+          labels: rows.map(r => r.fecha),
+          datasets: [
+            {
+              label: 'Dato Real (CSV)',
+              data: rows.map(r => r.real),
+              borderColor: '#0f172a',
+              backgroundColor: 'rgba(15, 23, 42, 0.05)',
+              fill: false,
+              borderWidth: 2.5,
+              pointRadius: rows.length > 90 ? 0 : 3.5,
+              pointBackgroundColor: '#0f172a',
+              pointBorderColor: '#ffffff',
+              pointBorderWidth: 1.5,
+              tension: 0.15
+            },
+            {
+              label: 'Dato Predicho (GRU)',
+              data: rows.map(r => r.pred),
+              borderColor: '#10b981',
+              borderDash: [7, 4],
+              backgroundColor: 'rgba(16, 185, 129, 0.10)',
+              fill: false,
+              borderWidth: 3,
+              pointStyle: 'rectRot',
+              pointRadius: rows.length > 90 ? 0 : 4.5,
+              pointBackgroundColor: '#10b981',
+              pointBorderColor: '#065f46',
+              pointBorderWidth: 1.5,
+              tension: 0.15
+            },
+            {
+              label: 'Umbral Alerta (4,450 m³)',
+              data: rows.map(() => UMBRAL_ALERTA),
+              borderColor: '#ef4444',
+              borderDash: [3, 4],
+              borderWidth: 1.8,
+              pointRadius: 0
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: 'index', intersect: false },
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              backgroundColor: '#0f172a',
+              padding: 12,
+              callbacks: {
+                afterBody: items => {
+                  const idx = items[0]?.dataIndex;
+                  if (idx === undefined) return '';
+                  const r = rows[idx];
+                  return `\nDiferencia: ${r.errAbs.toFixed(1)} m³ (${r.errPct.toFixed(2)}%)`;
+                }
+              }
+            }
+          },
+          scales: {
+            y: { title: { display: true, text: 'Demanda (m³/día)', font: { weight: 'bold' } } },
+            x: { ticks: { maxTicksLimit: 12 } }
+          }
+        }
+      });
+
+      const minV = Math.min(...rows.map(r => Math.min(r.real, r.pred)));
+      const maxV = Math.max(...rows.map(r => Math.max(r.real, r.pred)));
+      charts.sc = new Chart(document.getElementById('scatterChart'), {
+        type: 'scatter',
+        data: {
+          datasets: [
+            {
+              label: 'Días evaluados (Real vs Predicho)',
+              data: rows.map(r => ({ x: r.real, y: r.pred, fecha: r.fecha })),
+              backgroundColor: 'rgba(16, 185, 129, 0.72)',
+              borderColor: '#065f46',
+              borderWidth: 1,
+              pointRadius: 4.5
+            },
+            {
+              label: 'Referencia ideal (Real = Predicho)',
+              data: [{ x: minV, y: minV }, { x: maxV, y: maxV }],
+              type: 'line',
+              borderColor: '#0f172a',
+              borderDash: [6, 4],
+              borderWidth: 2,
+              pointRadius: 0
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            tooltip: {
+              backgroundColor: '#0f172a',
+              callbacks: {
+                label: ctx => {
+                  const raw = ctx.raw;
+                  if (raw.fecha) return `${raw.fecha} — Real: ${raw.x.toFixed(1)} | Predicho: ${raw.y.toFixed(1)} m³`;
+                  return `Ideal: ${raw.x.toFixed(1)} m³`;
+                }
+              }
+            }
+          },
+          scales: {
+            x: { title: { display: true, text: 'Dato Real (m³)', font: { weight: 'bold' } } },
+            y: { title: { display: true, text: 'Dato Predicho GRU (m³)', font: { weight: 'bold' } } }
+          }
+        }
+      });
+
+      const res = rows.map(r => r.residuo);
+      const minR = Math.min(...res);
+      const maxR = Math.max(...res);
+      const bins = Math.min(18, Math.max(5, Math.ceil(Math.sqrt(rows.length) * 2)));
+      const step = (maxR - minR) / bins || 1;
+      const counts = new Array(bins).fill(0);
+      const labels = [];
+      for (let i = 0; i < bins; i++) {
+        labels.push(`${(minR + i * step).toFixed(0)}`);
+      }
+      res.forEach(v => {
+        const idx = Math.min(bins - 1, Math.floor((v - minR) / step));
+        counts[idx]++;
+      });
+
+      charts.hist = new Chart(document.getElementById('histChart'), {
+        type: 'bar',
+        data: {
+          labels,
+          datasets: [{
+            label: 'Cantidad de días',
+            data: counts,
+            backgroundColor: 'rgba(14, 165, 233, 0.72)',
+            borderColor: '#0369a1',
+            borderWidth: 1,
+            borderRadius: 4
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          scales: {
+            x: { title: { display: true, text: 'Residuo = Real − Predicho (m³)', font: { weight: 'bold' } } },
+            y: { beginAtZero: true, ticks: { precision: 0 }, title: { display: true, text: 'Días', font: { weight: 'bold' } } }
+          }
+        }
+      });
+    }
+
+    document.getElementById('exportBtn').addEventListener('click', () => {
+      if (!lastBatchResults.length) return;
+      const header = 'fecha,real_m3,predicho_gru_m3,error_abs_m3,error_pct,alerta_bombeo_alto\n';
+      const body = lastBatchResults.map(r => `${r.fecha},${r.real.toFixed(2)},${r.pred.toFixed(2)},${r.errAbs.toFixed(2)},${r.errPct.toFixed(2)},${r.alerta}`).join('\n');
+      const blob = new Blob([header + body], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'validacion_sectorB_resultados.csv';
+      a.click();
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,27 @@
+{
+  "modelo_activo": "v1.0.0-gru",
+  "versiones": {
+    "v1.0.0-gru": {
+      "archivo": "artefactos/modelo_gru_v1.keras",
+      "preprocesador": "artefactos/preprocesador_v1.joblib",
+      "sha256": "a5eaa0a01271f2aaf9f8e7dd5d8beb30b6a1c4953b18f2f47acf21eca0a8fdcc",
+      "sha256_prep": "2fe685f26bef3922b97496df89eadb5252e840533d47c0320a6a40a71a9b276f",
+      "parametros": 4865,
+      "val_rmse_m3": 110.87,
+      "val_mae_m3": 88.03,
+      "fecha": "2026-12-17 17:50:12",
+      "estado": "produccion"
+    },
+    "v1.1.0-lstm": {
+      "archivo": "artefactos/modelo_lstm_v1.keras",
+      "preprocesador": "artefactos/preprocesador_v1.joblib",
+      "sha256": "3ca9eaee7ebcee42e9acc504961bbe893c4e3c3aeacb08843c9d99ef176bf2d6",
+      "sha256_prep": "2fe685f26bef3922b97496df89eadb5252e840533d47c0320a6a40a71a9b276f",
+      "parametros": 5921,
+      "val_rmse_m3": 113.12,
+      "val_mae_m3": 90.13,
+      "fecha": "2026-12-17 17:50:12",
+      "estado": "candidato_alterno"
+    }
+  }
+}
